@@ -88,6 +88,17 @@ p {
 
 button, input, select {
   font-family: inherit;
+  touch-action: manipulation;
+}
+
+button, label {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button {
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 /* App Shell */

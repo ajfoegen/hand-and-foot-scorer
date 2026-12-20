@@ -1,4 +1,4 @@
-const CACHE_NAME = 'hand-and-foot-scorer-v4';
+const CACHE_NAME = 'hand-and-foot-scorer-v5';
 const ASSETS = ['./', './index.html', './styles.css', './app.js', './manifest.json', './apple-touch-icon.png', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', (event) => {
