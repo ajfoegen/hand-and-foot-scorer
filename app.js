@@ -11,6 +11,7 @@
   const TOTAL_ROUNDS = 4;
   const WENT_OUT_BONUS = 100;
   const DEAL_BONUS = 100;
+  const BOOK_VALUES = { red: 500, black: 300, wild: 1000 };
   const PLAYER_COUNTS = [2, 4, 6, 8];
   const ROUND_MELDS = { 1: 50, 2: 90, 3: 120, 4: 150 };
 
@@ -160,11 +161,42 @@
     return teams;
   }
 
+  function createEmptyBookCounts() {
+    return { red: 0, black: 0, wild: 0 };
+  }
+
+  function computeSimpleBookPoints(counts) {
+    if (!counts) return 0;
+    return (
+      (counts.red || 0) * BOOK_VALUES.red +
+      (counts.black || 0) * BOOK_VALUES.black +
+      (counts.wild || 0) * BOOK_VALUES.wild
+    );
+  }
+
+  function ensureBookCounts(game) {
+    if (!game.draftRound.bookCounts || typeof game.draftRound.bookCounts !== 'object') {
+      game.draftRound.bookCounts = {};
+    }
+    game.teams.forEach((team) => {
+      const existing = game.draftRound.bookCounts[team.id];
+      if (!existing || typeof existing !== 'object') {
+        game.draftRound.bookCounts[team.id] = createEmptyBookCounts();
+      } else {
+        existing.red = Number.isFinite(existing.red) ? existing.red : 0;
+        existing.black = Number.isFinite(existing.black) ? existing.black : 0;
+        existing.wild = Number.isFinite(existing.wild) ? existing.wild : 0;
+      }
+    });
+  }
+
   function createEmptyRoundDraft(teams) {
     const bookPoints = {};
+    const bookCounts = {};
     const playerPoints = {};
     teams.forEach((team) => {
       bookPoints[team.id] = '';
+      bookCounts[team.id] = createEmptyBookCounts();
       team.players.forEach((player) => {
         playerPoints[player.id] = '';
       });
@@ -173,6 +205,7 @@
       wentOutTeamId: null,
       dealBonusPlayerIds: [],
       bookPoints,
+      bookCounts,
       playerPoints
     };
   }
@@ -1065,33 +1098,101 @@
       })
       .join('');
 
-    // 2. Team book points
-    const bookRows = g.teams
-      .map((team) => {
-        const val = draft.bookPoints[team.id] ?? '';
-        const isNeg = String(val).trim().startsWith('-');
-        return `
-          <div class="score-row">
-            <div class="score-row-label">
-              <label class="score-row-name" for="book-${team.id}">${escapeHtml(team.name)}</label>
-              <span class="score-row-sub">Clean &amp; dirty books total</span>
-            </div>
-            <div class="score-row-control">
-              <input
-                type="text"
-                inputmode="numeric"
-                class="score-input ${isNeg ? 'is-negative' : ''}"
-                id="book-${team.id}"
-                data-book-team="${team.id}"
-                value="${escapeHtml(val)}"
-                placeholder="0"
-                autocomplete="off"
-              >
-            </div>
-          </div>
-        `;
-      })
-      .join('');
+    // 2. Team book points (manual with +/- OR Simple mode with Red/Black/Wild steppers)
+    ensureBookCounts(g);
+    const simpleMode = Boolean(g.bookSimpleMode);
+    const bookSectionBody = simpleMode
+      ? g.teams
+          .map((team) => {
+            const counts = draft.bookCounts[team.id] || createEmptyBookCounts();
+            const total = computeSimpleBookPoints(counts);
+            const rows = [
+              { key: 'red', label: 'Red books', pts: '500 pts', allowNeg: false },
+              { key: 'black', label: 'Black books', pts: '300 pts', allowNeg: false },
+              { key: 'wild', label: 'Wild piles', pts: '1,000 pts', allowNeg: true }
+            ]
+              .map(({ key, label, pts, allowNeg }) => {
+                const count = counts[key] || 0;
+                const disableMinus = !allowNeg && count <= 0;
+                return `
+                  <div class="book-stepper-row">
+                    <div class="book-stepper-info">
+                      <span class="book-dot ${key}" aria-hidden="true"></span>
+                      <span class="book-stepper-name">${label}</span>
+                      <span class="book-stepper-pts">${pts}</span>
+                    </div>
+                    <div class="stepper-control">
+                      <button
+                        type="button"
+                        class="stepper-btn"
+                        data-book-step-team="${team.id}"
+                        data-book-step-kind="${key}"
+                        data-book-step-delta="-1"
+                        ${disableMinus ? 'disabled' : ''}
+                        aria-label="Decrease ${label} for ${escapeHtml(team.name)}"
+                      >&minus;</button>
+                      <span class="stepper-count ${count < 0 ? 'is-negative' : ''}" data-book-count-display="${team.id}-${key}">${count}</span>
+                      <button
+                        type="button"
+                        class="stepper-btn"
+                        data-book-step-team="${team.id}"
+                        data-book-step-kind="${key}"
+                        data-book-step-delta="1"
+                        aria-label="Increase ${label} for ${escapeHtml(team.name)}"
+                      >+</button>
+                    </div>
+                  </div>
+                `;
+              })
+              .join('');
+
+            return `
+              <div class="book-simple-card">
+                <div class="book-simple-header">
+                  <span class="book-simple-team">${escapeHtml(team.name)}</span>
+                  <span class="book-simple-total ${total < 0 ? 'is-negative' : ''}" data-book-total-display="${team.id}">${formatNumber(total)} pts</span>
+                </div>
+                <div class="book-stepper-list">
+                  ${rows}
+                </div>
+              </div>
+            `;
+          })
+          .join('')
+      : g.teams
+          .map((team) => {
+            const val = draft.bookPoints[team.id] ?? '';
+            const isNeg = String(val).trim().startsWith('-');
+            return `
+              <div class="score-row">
+                <div class="score-row-label">
+                  <label class="score-row-name" for="book-${team.id}">${escapeHtml(team.name)}</label>
+                  <span class="score-row-sub">Red, black &amp; wild books</span>
+                </div>
+                <div class="score-row-control">
+                  <div class="signed-input-wrap">
+                    <button
+                      type="button"
+                      class="sign-toggle-btn ${isNeg ? 'negative-active' : ''}"
+                      data-book-sign="${team.id}"
+                      aria-label="Toggle positive or negative book points for ${escapeHtml(team.name)}"
+                    >${isNeg ? '&minus;' : '+/&minus;'}</button>
+                    <input
+                      type="text"
+                      inputmode="numeric"
+                      class="score-input ${isNeg ? 'is-negative' : ''}"
+                      id="book-${team.id}"
+                      data-book-team="${team.id}"
+                      value="${escapeHtml(val)}"
+                      placeholder="0"
+                      autocomplete="off"
+                    >
+                  </div>
+                </div>
+              </div>
+            `;
+          })
+          .join('');
 
     // 3. Individual player points
     const playerGroups = g.teams
@@ -1184,10 +1285,21 @@
           <section class="card">
             <div class="section-header">
               <h2 class="section-title">Team Book Points</h2>
-              <span class="section-hint">Enter 0 if none</span>
+              <label class="mode-switch" for="btn-toggle-simple-books">
+                <span>Simple mode</span>
+                <button
+                  type="button"
+                  role="switch"
+                  id="btn-toggle-simple-books"
+                  class="mode-switch-btn"
+                  aria-checked="${simpleMode ? 'true' : 'false'}"
+                >
+                  <span class="mode-switch-thumb" aria-hidden="true"></span>
+                </button>
+              </label>
             </div>
             <div class="score-row-list">
-              ${bookRows}
+              ${bookSectionBody}
             </div>
           </section>
 
@@ -1217,6 +1329,7 @@
     if (!Array.isArray(g.draftRound.dealBonusPlayerIds)) {
       g.draftRound.dealBonusPlayerIds = [];
     }
+    ensureBookCounts(g);
 
     // Went out first checkboxes (mutually exclusive, toggleable)
     document.querySelectorAll('[data-went-out-team]').forEach((cb) => {
@@ -1250,7 +1363,58 @@
       });
     });
 
-    // Team book points inputs
+    // Simple mode toggle for Team Book Points
+    const simpleToggleBtn = document.getElementById('btn-toggle-simple-books');
+    if (simpleToggleBtn) {
+      simpleToggleBtn.addEventListener('click', () => {
+        g.bookSimpleMode = !g.bookSimpleMode;
+        if (g.bookSimpleMode) {
+          g.teams.forEach((team) => {
+            g.draftRound.bookPoints[team.id] = String(
+              computeSimpleBookPoints(g.draftRound.bookCounts[team.id])
+            );
+          });
+        }
+        persistState();
+        render();
+      });
+    }
+
+    // Simple mode +/- steppers for Red, Black, and Wild piles
+    document.querySelectorAll('[data-book-step-team]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const teamId = btn.dataset.bookStepTeam;
+        const kind = btn.dataset.bookStepKind;
+        const delta = Number(btn.dataset.bookStepDelta);
+        const counts = g.draftRound.bookCounts[teamId];
+        let next = (counts[kind] || 0) + delta;
+        if (kind !== 'wild' && next < 0) next = 0;
+        counts[kind] = next;
+
+        const total = computeSimpleBookPoints(counts);
+        g.draftRound.bookPoints[teamId] = String(total);
+
+        const countEl = document.querySelector(`[data-book-count-display="${teamId}-${kind}"]`);
+        if (countEl) {
+          countEl.textContent = String(next);
+          countEl.classList.toggle('is-negative', next < 0);
+        }
+        if (kind !== 'wild') {
+          const minusBtn = document.querySelector(
+            `[data-book-step-team="${teamId}"][data-book-step-kind="${kind}"][data-book-step-delta="-1"]`
+          );
+          if (minusBtn) minusBtn.disabled = next <= 0;
+        }
+        const totalEl = document.querySelector(`[data-book-total-display="${teamId}"]`);
+        if (totalEl) {
+          totalEl.textContent = `${formatNumber(total)} pts`;
+          totalEl.classList.toggle('is-negative', total < 0);
+        }
+        persistState();
+      });
+    });
+
+    // Manual team book points inputs
     document.querySelectorAll('[data-book-team]').forEach((input) => {
       input.addEventListener('input', () => {
         const teamId = input.dataset.bookTeam;
@@ -1258,7 +1422,26 @@
         if (cleaned !== input.value) input.value = cleaned;
         g.draftRound.bookPoints[teamId] = cleaned;
         input.classList.remove('input-error');
-        input.classList.toggle('is-negative', cleaned.startsWith('-'));
+        const signBtn = document.querySelector(`[data-book-sign="${teamId}"]`);
+        updateSignedFieldVisual(input, signBtn);
+        persistState();
+      });
+    });
+
+    // Manual team book points +/- toggle buttons
+    document.querySelectorAll('[data-book-sign]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const teamId = btn.dataset.bookSign;
+        const input = document.querySelector(`[data-book-team="${teamId}"]`);
+        const current = g.draftRound.bookPoints[teamId] ?? '';
+        const nextVal = toggleSignValue(current);
+        g.draftRound.bookPoints[teamId] = nextVal;
+        if (input) {
+          input.value = nextVal;
+          input.classList.remove('input-error');
+          updateSignedFieldVisual(input, btn);
+          input.focus();
+        }
         persistState();
       });
     });
@@ -1305,22 +1488,29 @@
   function submitCurrentRound() {
     const g = state.game;
     const draft = g.draftRound;
+    ensureBookCounts(g);
     const validationEl = document.getElementById('round-validation');
     let firstInvalid = null;
 
     const parsedBooks = {};
     const parsedPlayers = {};
+    const savedBookCounts = {};
 
     g.teams.forEach((team) => {
-      const bookInput = document.querySelector(`[data-book-team="${team.id}"]`);
-      const bookVal = parseScoreString(draft.bookPoints[team.id]);
-      if (Number.isNaN(bookVal)) {
-        if (bookInput) {
-          bookInput.classList.add('input-error');
-          if (!firstInvalid) firstInvalid = bookInput;
-        }
+      savedBookCounts[team.id] = { ...(draft.bookCounts[team.id] || createEmptyBookCounts()) };
+      if (g.bookSimpleMode) {
+        parsedBooks[team.id] = computeSimpleBookPoints(savedBookCounts[team.id]);
       } else {
-        parsedBooks[team.id] = bookVal;
+        const bookInput = document.querySelector(`[data-book-team="${team.id}"]`);
+        const bookVal = parseScoreString(draft.bookPoints[team.id]);
+        if (Number.isNaN(bookVal)) {
+          if (bookInput) {
+            bookInput.classList.add('input-error');
+            if (!firstInvalid) firstInvalid = bookInput;
+          }
+        } else {
+          parsedBooks[team.id] = bookVal;
+        }
       }
 
       team.players.forEach((player) => {
@@ -1361,6 +1551,7 @@
       wentOutTeamId: draft.wentOutTeamId,
       dealBonusPlayerIds: dealBonusIds,
       bookPoints: parsedBooks,
+      bookCounts: savedBookCounts,
       playerPoints: parsedPlayers,
       teamTotals
     };
@@ -1705,9 +1896,14 @@
       return;
     }
     const bookPoints = {};
+    const bookCounts = {};
     const playerPoints = {};
     game.teams.forEach((team) => {
       bookPoints[team.id] = String(rec.bookPoints[team.id] ?? '');
+      const savedCounts = rec.bookCounts && rec.bookCounts[team.id];
+      bookCounts[team.id] = savedCounts
+        ? { red: savedCounts.red || 0, black: savedCounts.black || 0, wild: savedCounts.wild || 0 }
+        : createEmptyBookCounts();
       team.players.forEach((player) => {
         playerPoints[player.id] = String(rec.playerPoints[player.id] ?? '');
       });
@@ -1716,6 +1912,7 @@
       wentOutTeamId: rec.wentOutTeamId || null,
       dealBonusPlayerIds: Array.isArray(rec.dealBonusPlayerIds) ? [...rec.dealBonusPlayerIds] : [],
       bookPoints,
+      bookCounts,
       playerPoints
     };
   }
